@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="40%" r="60%">
+      <stop offset="0%" stop-color="#1B2E45"/>
+      <stop offset="100%" stop-color="#050D14"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="50%" cy="62%" r="52%">
+      <stop offset="0%" stop-color="#FF9500" stop-opacity="0.75"/>
+      <stop offset="55%" stop-color="#F5C518" stop-opacity="0.3"/>
+      <stop offset="100%" stop-color="#F5C518" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="page" cx="35%" cy="25%" r="75%">
+      <stop offset="0%" stop-color="#FFE066"/>
+      <stop offset="100%" stop-color="#D48000"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Background circle -->
+  <circle cx="100" cy="100" r="96" fill="url(#bg)" stroke="#1A3050" stroke-width="2"/>
+
+  <!-- Glow -->
+  <ellipse cx="100" cy="110" rx="80" ry="44" fill="url(#glow)"/>
+
+  <!-- Left page -->
+  <path d="M91,115 L91,70 Q54,60 18,70 Q11,92 16,114 Q48,124 91,115 Z"
+        fill="url(#page)" stroke="#B87000" stroke-width="1.5"/>
+
+  <!-- Right page -->
+  <path d="M109,115 L109,70 Q146,60 182,70 Q189,92 184,114 Q152,124 109,115 Z"
+        fill="url(#page)" stroke="#B87000" stroke-width="1.5"/>
+
+  <!-- Spine -->
+  <path d="M91,70 Q100,64 109,70 L109,115 Q100,122 91,115 Z"
+        fill="#9A6000" stroke="#7A4800" stroke-width="1"/>
+
+  <!-- Bottom cover -->
+  <path d="M16,114 Q100,130 184,114 L184,121 Q100,138 16,121 Z" fill="#6A3E00"/>
+
+  <!-- "Learn" text -->
+  <text x="100" y="52" text-anchor="middle" fill="white" font-size="18" font-weight="bold" font-family="sans-serif" letter-spacing="1">Learn</text>
+
+  <!-- Gurmukhi left page -->
+  <text x="54" y="98" text-anchor="middle" fill="#4A2E00" font-size="17" font-weight="bold" font-family="sans-serif">ਵਾਹਿ</text>
+
+  <!-- Gurmukhi right page -->
+  <text x="146" y="98" text-anchor="middle" fill="#4A2E00" font-size="17" font-weight="bold" font-family="sans-serif">ਗੁਰੂ</text>
+
+  <!-- "Gurbani" text -->
+  <text x="100" y="158" text-anchor="middle" fill="white" font-size="18" font-weight="bold" font-family="sans-serif" letter-spacing="1">Gurbani</text>
+</svg>
