@@ -1,5 +1,5 @@
 import { StatusBar } from 'expo-status-bar';
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   StyleSheet,
   Text,
@@ -51,12 +51,32 @@ function SplashScreen({ onDone }: { onDone: () => void }) {
   );
 }
 
+const LOOKUP_URL = `${process.env.EXPO_PUBLIC_SUPABASE_URL}/functions/v1/lookup`;
+const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!;
+
+async function lookupOnline(word: string): Promise<DictionaryEntry | null> {
+  try {
+    const res = await fetch(`${LOOKUP_URL}?word=${encodeURIComponent(word)}`, {
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+      },
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<DictionaryEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedEntry, setSelectedEntry] = useState<DictionaryEntry | null>(null);
+  const searchIdRef = useRef(0);
+  const edgeFnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Load initial word list on mount
   useEffect(() => {
@@ -72,9 +92,12 @@ export default function App() {
     fetchInitial();
   }, []);
 
-  // Search Supabase when query changes
+  // Search DB, fall back to live lookup if no results
   useEffect(() => {
+    if (edgeFnTimerRef.current) clearTimeout(edgeFnTimerRef.current);
+
     if (!query.trim()) {
+      const myId = ++searchIdRef.current;
       const refetch = async () => {
         setLoading(true);
         const { data } = await supabase
@@ -82,22 +105,48 @@ export default function App() {
           .select('*')
           .order('word')
           .limit(50);
+        if (myId !== searchIdRef.current) return;
         if (data) setResults(data as DictionaryEntry[]);
         setLoading(false);
       };
       refetch();
       return;
     }
+
     const q = query.trim();
+
+    if (q.length < 3) {
+      setResults([]);
+      setLoading(false);
+      return;
+    }
+
+    const myId = ++searchIdRef.current;
+
     const search = async () => {
       setLoading(true);
       const { data } = await supabase
         .from('dictionary')
         .select('*')
-        .or(`word.ilike.%${q}%,english.ilike.%${q}%,punjabi.ilike.%${q}%,romanised.ilike.%${q}%`)
+        .ilike('word', `${q}%`)
         .limit(50);
-      if (data) setResults(data as DictionaryEntry[]);
-      setLoading(false);
+
+      if (myId !== searchIdRef.current) return;
+
+      if (data && data.length > 0) {
+        setResults(data as DictionaryEntry[]);
+        setLoading(false);
+      } else {
+        // Clear stale results so the spinner shows while we wait for live lookup
+        setResults([]);
+        // Debounce the live lookup to avoid spamming on every keystroke
+        edgeFnTimerRef.current = setTimeout(async () => {
+          const entry = await lookupOnline(q);
+          if (myId !== searchIdRef.current) return;
+          setResults(entry ? [entry] : []);
+          setLoading(false);
+        }, 400);
+      }
     };
     search();
   }, [query]);
@@ -188,7 +237,7 @@ export default function App() {
 
       {query.length === 0 ? (
         <Text style={styles.sectionTitle}>Commonly searched words</Text>
-      ) : (
+      ) : !loading && (
         <Text style={styles.resultsCount}>
           {results.length} result{results.length !== 1 ? 's' : ''} found
         </Text>
@@ -196,7 +245,7 @@ export default function App() {
 
       <FlatList
         data={results}
-        keyExtractor={(item) => item.id}
+        keyExtractor={(item) => String(item.id ?? item.word)}
         contentContainerStyle={styles.listContent}
         renderItem={({ item }) => (
           <TouchableOpacity
@@ -260,9 +309,11 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   headerTitle: {
+    flex: 1,
     fontSize: 18,
     fontWeight: '600',
     color: COLORS.textPrimary,
+    textAlign: 'center',
   },
   backButton: {
     width: 70,

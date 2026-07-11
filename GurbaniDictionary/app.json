@@ -21,7 +21,13 @@
         "backgroundColor": "#ffffff"
       },
       "edgeToEdgeEnabled": true,
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.mani1874.GurbaniDictionary"
     },
+    "extra": {
+      "eas": {
+        "projectId": "6c246b29-ab4c-43b0-b714-2a8545a91e33"
+      }
+    }
   }
 }

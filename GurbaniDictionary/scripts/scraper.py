@@ -24,9 +24,10 @@ if hasattr(sys.stdout, 'reconfigure'):
 
 # ── Configuration ──────────────────────────────────────────────────────────────
 PDF_PATH      = "word-list.pdf"
-REQUEST_DELAY = 5.0          # base seconds between requests (slow to avoid rate-limit)
+REQUEST_DELAY = 10.0         # base seconds between requests (slow to avoid rate-limit)
 REQUEST_JITTER = 1.0         # random ± seconds added to delay
 MAX_CONSECUTIVE_EMPTY = 3    # abort scrape if this many empty responses in a row
+MAX_REQUEST_ERRORS = 5       # abort scrape if this many total request errors
 BASE_URL      = "https://www.srigranth.org/servlet/gurbani.dictionary"
 USER_AGENT    = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                  "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -38,7 +39,7 @@ VIRAMA = '\u0A4D'
 RARA = '\u0A30'
 TIPPI = '\u0A70'
 BINDI = '\u0A02'
-GURMUKHI_CONSONANTS = set(chr(c) for c in range(0x0A15, 0x0A3A))
+GURMUKHI_CONSONANTS = set(chr(c) for c in range(0x0A15, 0x0A3A)) | {'ੜ'}
 
 # Vowel signs (matras) that should never appear as standalone words
 GURMUKHI_VOWEL_SIGNS = set('\u0A3E\u0A3F\u0A40\u0A41\u0A42\u0A47\u0A48\u0A4B\u0A4C\u0A02\u0A70\u0A71\u0A4D')
@@ -104,7 +105,15 @@ def normalize_gurmukhi(text):
         else:
             result.append(text[i])
             i += 1
-    return ''.join(result)
+    text = ''.join(result)
+
+    # Pass 3: drop any vowel sign that immediately follows another vowel sign
+    cleaned = []
+    for c in text:
+        if c in GURMUKHI_VOWEL_SIGNS and cleaned and cleaned[-1] in GURMUKHI_VOWEL_SIGNS:
+            continue
+        cleaned.append(c)
+    return ''.join(cleaned)
 
 
 def is_gurmukhi(text):
@@ -358,6 +367,7 @@ def main():
         print(f"TEST MODE — processing first {args.test} words only\n")
 
     consecutive_empty = 0
+    total_request_errors = 0
     aborted = False
 
     for i, word in enumerate(remaining, 1):
@@ -381,8 +391,14 @@ def main():
         consecutive_empty = 0
 
         if html is None:
+            total_request_errors += 1
             incomplete.append({'word': word, 'reason': 'request_error'})
-            print("FAILED (request_error)")
+            print(f"FAILED (request_error) [{total_request_errors}/{MAX_REQUEST_ERRORS}]")
+            if total_request_errors >= MAX_REQUEST_ERRORS:
+                print(f"\n!! Aborting: {MAX_REQUEST_ERRORS} total request errors. Check your connection.")
+                processed.add(word)
+                aborted = True
+                break
         elif has_no_results(html):
             incomplete.append({'word': word, 'reason': 'no_results'})
             print("SKIPPED (no_results)")
