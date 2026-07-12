@@ -115,7 +115,7 @@ export default function App() {
 
     const q = query.trim();
 
-    if (q.length < 3) {
+    if (q.length < 2) {
       setResults([]);
       setLoading(false);
       return;

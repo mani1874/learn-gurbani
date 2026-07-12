@@ -30,18 +30,8 @@ function isLatinLetter(char: string): boolean {
   return (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
 }
 
-function parseEntry(word: string, html: string): DictionaryEntry | null {
-  const sggsIndex = html.indexOf('SGGS Gurmukhi/Hindi to Punjabi-English/Hindi Dictionary')
-  if (sggsIndex === -1) return null
-
-  const fontStart = html.toLowerCase().indexOf('#080844', sggsIndex)
-  if (fontStart === -1) return null
-
-  const contentStart = html.indexOf('>', fontStart) + 1
-  const contentEnd = html.indexOf('</font>', contentStart)
-  if (contentEnd === -1) return null
-
-  const raw = html.slice(contentStart, contentEnd)
+function cleanHtml(raw: string): string {
+  return raw
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/g, ' ')
@@ -49,10 +39,31 @@ function parseEntry(word: string, html: string): DictionaryEntry | null {
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .trim()
+}
 
-  if (!raw.includes('।')) return null
+function getAllSections(html: string, fromIndex: number): string[] {
+  const sections: string[] = []
+  let searchFrom = fromIndex
+  while (true) {
+    const fontStart = html.toLowerCase().indexOf('#080844', searchFrom)
+    if (fontStart === -1) break
+    const contentStart = html.indexOf('>', fontStart) + 1
+    const contentEnd = html.indexOf('</font>', contentStart)
+    if (contentEnd === -1) break
+    let clean = cleanHtml(html.slice(contentStart, contentEnd))
+    // Strip section-header text that bleeds in from adjacent table markup
+    const sggsMarker = clean.indexOf('SGGS Gurmukhi')
+    if (sggsMarker !== -1) clean = clean.slice(0, sggsMarker).trim()
+    const mkMarker = clean.indexOf('Mahan Kosh Encyclopedia')
+    if (mkMarker !== -1) clean = clean.slice(0, mkMarker).trim()
+    if (clean) sections.push(clean)
+    searchFrom = contentEnd
+  }
+  return sections
+}
 
-  // Split off examples section (may be "ਉਦਾਹਰਨ:" or "ਉਦਾਹਰਨਾ:")
+function parseDandaSection(raw: string): { romanised: string; punjabi: string; english: string; examplePart: string } | null {
+  // Split off examples
   let defPart: string
   let examplePart = ''
   const exIdx = raw.search(/ਉਦਾਹਰਨ/)
@@ -63,48 +74,111 @@ function parseEntry(word: string, html: string): DictionaryEntry | null {
     defPart = raw
   }
 
-  // Romanised is text before the first Gurmukhi character
+  // Romanised is everything before the first Gurmukhi character
   let gurmukhiStart = -1
   for (let i = 0; i < defPart.length; i++) {
     if (isGurmukhi(defPart[i])) { gurmukhiStart = i; break }
   }
-  if (gurmukhiStart === -1) return null
+  if (gurmukhiStart === -1) {
+    // Section uses legacy font encoding (Latin chars representing Gurmukhi) — no Unicode Gurmukhi present.
+    // Still extract the romanised from before the danda so other sections can supply the definition.
+    const dandaIdx = defPart.indexOf('।')
+    if (dandaIdx === -1) return null
+    const legacyRomanised = defPart.slice(0, dandaIdx).trim().replace(/[\s\d\.,\(\)]+$/, '').trim()
+    if (!legacyRomanised) return null
+    return { romanised: legacyRomanised, punjabi: '', english: '', examplePart }
+  }
 
-  // Strip trailing ". 1." style number suffixes from romanised
-  const romanised = defPart.slice(0, gurmukhiStart).trim().replace(/[\s\d\.,]+$/, '').trim()
+  const romanised = defPart.slice(0, gurmukhiStart).trim().replace(/[\s\d\.,\(\)]+$/, '').trim()
   if (!romanised) return null
 
   const body = defPart.slice(gurmukhiStart)
 
-  // Find the danda separating Punjabi defs from English defs.
-  // After this danda, the text (skipping an optional "N. " prefix) starts with a Latin letter.
+  // Find the danda where the following text (after optional "N. ") starts with a Latin letter
   let splitIdx = -1
   let pos = 0
   while (pos < body.length) {
     const di = body.indexOf('।', pos)
     if (di === -1) break
-    const after = body.slice(di + 1).trimStart().replace(/^\d+\.\s*/, '')
+    const after = body.slice(di + 1).trimStart().replace(/^\d+[.,]\s*/, '')
     if (after.length > 0 && isLatinLetter(after[0])) { splitIdx = di; break }
     pos = di + 1
   }
-  if (splitIdx === -1) return null
 
-  // Punjabi: strip numbered prefixes, join multiple defs with "; "
-  const punjabi = body.slice(0, splitIdx)
-    .replace(/\d+\.\s*/g, '')
-    .split('।')
-    .map((s: string) => s.trim())
-    .filter(Boolean)
-    .join('; ')
+  let punjabi: string
+  let english: string
 
-  // English: strip numbered prefixes and collapse whitespace
-  const english = body.slice(splitIdx + 1)
-    .replace(/\d+\.\s*/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/\.$/, '')
+  if (splitIdx === -1) {
+    punjabi = body.replace(/\d+\.\s*/g, '').split('।').map((s: string) => s.trim()).filter(Boolean).join('; ')
+    english = ''
+  } else {
+    punjabi = body.slice(0, splitIdx).replace(/\d+\.\s*/g, '').split('।').map((s: string) => s.trim()).filter(Boolean).join('; ')
+    english = body.slice(splitIdx + 1).replace(/\d+[.,]\s*/g, '').replace(/\s+/g, ' ').trim().replace(/\.$/, '')
+    // Discard if Gurmukhi characters are present — indicates inline examples mixed in, not pure English
+    if ([...english].some((c: string) => isGurmukhi(c))) english = ''
+  }
 
-  if (!punjabi || !english) return null
+  return { romanised, punjabi, english, examplePart }
+}
+
+function parseEntry(word: string, html: string): DictionaryEntry | null {
+  const sggsIndex = html.indexOf('SGGS Gurmukhi/Hindi to Punjabi-English/Hindi Dictionary')
+  // Some words only have the English section (no Punjabi/Hindi entry) — fall back to page start
+  const sections = getAllSections(html, Math.max(0, sggsIndex))
+  if (sections.length === 0) return null
+
+  let romanised = ''
+  let punjabi = ''
+  let english = ''
+  let examplePart = ''
+
+  for (const section of sections) {
+    if (section.includes('।')) {
+      // Section has Gurmukhi definitions with dandas — parse it for romanised/punjabi/english
+      const parsed = parseDandaSection(section)
+      if (!parsed) continue
+      if (!romanised) romanised = parsed.romanised
+      if (!punjabi) punjabi = parsed.punjabi
+      if (!english) english = parsed.english
+      if (!examplePart) examplePart = parsed.examplePart
+    } else if (section.includes('ਉਦਾਹਰਨ')) {
+      // Romanised + optional Punjabi definition + examples (no danda separator)
+      const exIdx = section.indexOf('ਉਦਾਹਰਨ')
+      const beforeEx = section.slice(0, exIdx).trim()
+      if (!romanised || !punjabi) {
+        // Split on the first Gurmukhi character: Latin prefix = romanised, Gurmukhi suffix = punjabi
+        let gurmukhiStart = -1
+        for (let i = 0; i < beforeEx.length; i++) {
+          if (isGurmukhi(beforeEx[i])) { gurmukhiStart = i; break }
+        }
+        if (gurmukhiStart !== -1) {
+          if (!romanised) romanised = beforeEx.slice(0, gurmukhiStart).trim().replace(/[\s\d\.,\(\)]+$/, '').trim()
+          if (!punjabi) punjabi = beforeEx.slice(gurmukhiStart).trim().replace(/[\s\d\.,\(\)]+$/, '').trim()
+        } else if (!romanised) {
+          // No Gurmukhi — just a romanised form, no Punjabi definition
+          const extracted = beforeEx.replace(/[\s\d\.,\(\)]+$/, '').trim()
+          if (extracted && isLatinLetter(extracted[0])) romanised = extracted
+        }
+      }
+      if (!examplePart) examplePart = section.slice(exIdx)
+    } else if (!english) {
+      // No dandas, no examples — check if this is a Latin-only English section
+      // Strip trailing bylines/section headers and numbered prefixes
+      const bylineIdx = section.indexOf('SGGS Gurmukhi')
+      const mkIdx = section.indexOf('Mahan Kosh')
+      const endIdx = [bylineIdx, mkIdx].filter(i => i !== -1).reduce((a, b) => Math.min(a, b), section.length)
+      const text = section.slice(0, endIdx).trim()
+      const firstWord = text.replace(/^\d+\.\s*/, '').trimStart()
+      if (firstWord.length > 0 && isLatinLetter(firstWord[0])) {
+        english = text.replace(/\d+\.\s*/g, '').replace(/\s+/g, ' ').trim().replace(/\.$/, '')
+      }
+    }
+
+    if (romanised && punjabi && english) break
+  }
+
+  if (!romanised && !english) return null
+  if (!punjabi) punjabi = word  // fallback when Punjabi definition is absent or legacy-encoded
 
   // Examples: each Gurbani line sits on its own \n-separated line ending with ॥
   const examples: GurbaniExample[] = []
